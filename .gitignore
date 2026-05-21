@@ -1,0 +1,24 @@
+# Environment variables containing sensitive keys
+.env
+
+# Private keys / SSH keys
+ssh-key
+ssh-key.pub
+deepseek-api-key.txt
+
+# Session and local state
+.target_ip
+
+# Python virtual environment and cache
+.venv/
+venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Large logs or output reports (optional, but good practice to keep repo clean)
+orchestrator_results.jsonl
+output_report.json
+results_diagram*.png
