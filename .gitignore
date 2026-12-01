@@ -22,3 +22,6 @@ __pycache__/
 orchestrator_results.jsonl
 output_report.json
 results_diagram*.png
+
+# Test cache
+.pytest_cache/

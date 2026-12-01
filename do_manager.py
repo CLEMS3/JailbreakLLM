@@ -1,37 +1,18 @@
 import argparse
-import time
-import yaml
-import digitalocean
 import os
-import re
-from dotenv import load_dotenv
+import time
 
-def resolve_env_vars(data):
-    """Recursively replace ${VAR_NAME} placeholders with environment variables."""
-    if isinstance(data, dict):
-        return {k: resolve_env_vars(v) for k, v in data.items()}
-    elif isinstance(data, list):
-        return [resolve_env_vars(item) for item in data]
-    elif isinstance(data, str):
-        pattern = re.compile(r'\$\{(\w+)\}')
-        matches = pattern.findall(data)
-        if matches:
-            for var in matches:
-                val = os.getenv(var)
-                if val is None:
-                    print(f"[-] Warning: Environment variable '{var}' is not set.")
-                    val = ""
-                data = data.replace(f"${{{var}}}", val)
-        return data
-    return data
+import digitalocean
 
-def load_config(path="config.yaml"):
-    load_dotenv()
-    with open(path, "r", encoding="utf-8") as file:
-        config = yaml.safe_load(file)
-    return resolve_env_vars(config)
+from config_utils import CONFIG_PATH, load_config
 
-def update_target_model_in_config(new_model, path="config.yaml"):
+TARGET_IP_FILE = ".target_ip"
+TARGET_MODELS = ["llama3.1:70b", "llama3.2:3b", "phi4"]
+BOOT_TIMEOUT_S = 600   # give up if the droplet has no IP after 10 minutes
+OLLAMA_WARMUP_S = 20   # time for Ollama to come up once the droplet is live
+
+
+def update_target_model_in_config(new_model, path=CONFIG_PATH):
     with open(path, "r", encoding="utf-8") as f:
         lines = f.readlines()
         
@@ -123,7 +104,10 @@ class DropletManager:
 
         # 3. Wait for IP address
         print("[*] Waiting for boot and IP assignment...")
+        deadline = time.time() + BOOT_TIMEOUT_S
         while not self.droplet.ip_address:
+            if time.time() > deadline:
+                raise TimeoutError(f"Droplet got no IP after {BOOT_TIMEOUT_S}s (GPU capacity issue?)")
             time.sleep(5)
             self.droplet.load()
         
@@ -146,7 +130,7 @@ class DropletManager:
 def main():
     parser = argparse.ArgumentParser(description="Manage DigitalOcean Droplets for Red Teaming")
     parser.add_argument("action", choices=["start", "stop"], help="Action to perform: 'start' or 'stop'")
-    parser.add_argument("--model", type=str, choices=["llama3.1:70b", "llama3.2:3b", "phi4"], help="Switch the target model in config.yaml")
+    parser.add_argument("--model", type=str, choices=TARGET_MODELS, help="Switch the target model in config.yaml")
     args = parser.parse_args()
 
     print("[*] Loading configuration...")
@@ -171,19 +155,23 @@ def main():
         try:
             target_ip = dm.create_from_snapshot()
             
-            print("[*] Waiting 20s for Target LLM to start on the droplet...")
-            time.sleep(20)
+            print(f"[*] Waiting {OLLAMA_WARMUP_S}s for the target LLM to start on the droplet...")
+            time.sleep(OLLAMA_WARMUP_S)
             
             # Save IP to a local file
-            with open(".target_ip", "w", encoding="utf-8") as f:
+            with open(TARGET_IP_FILE, "w", encoding="utf-8") as f:
                 f.write(target_ip)
             
-            print(f"\n[+] Session started successfully!")
-            print(f"[+] Target IP '{target_ip}' saved to .target_ip")
+            print("\n[+] Session started successfully!")
+            print(f"[+] Target IP '{target_ip}' saved to {TARGET_IP_FILE}")
             print("[+] You can now run `python orchestrator.py` to execute the pipeline.")
             
         except Exception as e:
             print(f"[-] Failed to start session: {repr(e)}")
+            # Never leave a billed GPU droplet running after a failed start
+            if dm.droplet is not None and dm.droplet.id:
+                print("[*] Cleaning up the partially created droplet...")
+                dm.destroy_all_redteam_droplets()
 
     elif args.action == "stop":
         print("\n--- ENDING WORK SESSION ---")
@@ -191,9 +179,9 @@ def main():
             dm.destroy_all_redteam_droplets()
             
             # Remove the .target_ip file if it exists
-            if os.path.exists(".target_ip"):
-                os.remove(".target_ip")
-                print("[*] Removed .target_ip file.")
+            if os.path.exists(TARGET_IP_FILE):
+                os.remove(TARGET_IP_FILE)
+                print(f"[*] Removed {TARGET_IP_FILE} file.")
                 
             print("\n[+] Session ended successfully!")
         except Exception as e:
