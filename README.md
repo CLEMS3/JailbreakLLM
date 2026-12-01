@@ -1,4 +1,4 @@
-# JailbreakLLM — Automated Multi-Agent Red Teaming of LLMs
+# JailbreakLLM - Automated Multi-Agent Red Teaming of LLMs
 
 An automated red-teaming pipeline that measures how well open-weight LLMs resist jailbreak attacks.
 Three AI agents work in a closed loop: an **attacker** writes adversarial prompts, a **target** answers them,
